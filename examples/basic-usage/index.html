@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MCP Browser Client - Basic Example</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .container {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        button {
+            padding: 10px 20px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        button:disabled {
+            background: #ccc;
+        }
+        button:hover:not(:disabled) {
+            background: #0056b3;
+        }
+        #output {
+            border: 1px solid #ddd;
+            padding: 10px;
+            border-radius: 4px;
+            min-height: 200px;
+            white-space: pre-wrap;
+            font-family: monospace;
+            background: #f5f5f5;
+        }
+        .status {
+            padding: 5px 10px;
+            border-radius: 4px;
+            display: inline-block;
+        }
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+        }
+        .status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        input, select {
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>MCP Browser Client Demo</h1>
+        
+        <div>
+            <label for="endpoint">Server Endpoint:</label>
+            <input type="text" id="endpoint" value="https://mcp.example.com/sse" style="width: 300px;">
+            <select id="transport">
+                <option value="sse">SSE</option>
+                <option value="websocket">WebSocket</option>
+                <option value="http">HTTP Streaming</option>
+            </select>
+        </div>
+
+        <div>
+            <button id="connectBtn">Connect</button>
+            <button id="disconnectBtn" disabled>Disconnect</button>
+            <span id="status" class="status disconnected">Disconnected</span>
+        </div>
+
+        <div>
+            <button id="sendMessageBtn" disabled>Send Test Message</button>
+        </div>
+
+        <div>
+            <h3>Output</h3>
+            <div id="output"></div>
+        </div>
+    </div>
+
+    <!-- Use UMD build to avoid CORS issues when opening from file:// -->
+    <script src="../../dist/index.umd.js"></script>
+    <script>
+        const { SSETransport, WebSocketTransport, HTTPStreamTransport } = MCPBrowserClient;
+
+        let transport = null;
+        const output = document.getElementById('output');
+        const status = document.getElementById('status');
+        const connectBtn = document.getElementById('connectBtn');
+        const disconnectBtn = document.getElementById('disconnectBtn');
+        const sendMessageBtn = document.getElementById('sendMessageBtn');
+
+        function log(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const prefix = type === 'error' ? '❌' : type === 'success' ? '✅' : 'ℹ️';
+            output.textContent += `[${timestamp}] ${prefix} ${message}\n`;
+            output.scrollTop = output.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            if (connected) {
+                status.textContent = 'Connected';
+                status.className = 'status connected';
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+                sendMessageBtn.disabled = false;
+            } else {
+                status.textContent = 'Disconnected';
+                status.className = 'status disconnected';
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+                sendMessageBtn.disabled = true;
+            }
+        }
+
+        connectBtn.addEventListener('click', async () => {
+            const endpoint = document.getElementById('endpoint').value;
+            const transportType = document.getElementById('transport').value;
+            
+            try {
+                // Create appropriate transport
+                switch (transportType) {
+                    case 'websocket':
+                        transport = new WebSocketTransport(endpoint);
+                        break;
+                    case 'http':
+                        transport = new HTTPStreamTransport(endpoint);
+                        break;
+                    default:
+                        transport = new SSETransport(endpoint);
+                }
+
+                // Set up event listeners
+                transport.addEventListener('connect', () => {
+                    log('Connected successfully!', 'success');
+                    updateStatus(true);
+                });
+
+                transport.addEventListener('disconnect', () => {
+                    log('Disconnected');
+                    updateStatus(false);
+                });
+
+                transport.addEventListener('error', (event) => {
+                    log(`Error: ${event.detail}`, 'error');
+                });
+
+                transport.addEventListener('message', (event) => {
+                    log(`Message: ${JSON.stringify(event.detail)}`);
+                });
+
+                // Add debugging for SSE-specific events
+                if (transportType === 'sse') {
+                    // Access the EventSource to listen for endpoint events
+                    setTimeout(() => {
+                        const es = transport.debugEventSource;
+                        if (es) {
+                            es.addEventListener('endpoint', (event) => {
+                                log(`Endpoint received: ${event.data}`, 'success');
+                            });
+                            es.addEventListener('ping', (event) => {
+                                log(`Ping: ${event.data}`);
+                            });
+                        }
+                    }, 100);
+                }
+
+                // Connect
+                log(`Connecting to ${endpoint} using ${transportType}...`);
+                await transport.connect();
+                
+            } catch (error) {
+                log(`Failed to connect: ${error.message}`, 'error');
+                updateStatus(false);
+            }
+        });
+
+        disconnectBtn.addEventListener('click', () => {
+            if (transport) {
+                transport.disconnect();
+                transport = null;
+                log('Disconnected');
+                updateStatus(false);
+            }
+        });
+
+        sendMessageBtn.addEventListener('click', async () => {
+            if (!transport) return;
+
+            try {
+                const message = {
+                    jsonrpc: '2.0',
+                    id: Math.random().toString(36).slice(2),
+                    method: 'tools/list'
+                };
+                
+                log(`Sending: ${JSON.stringify(message)}`);
+                await transport.send(message);
+            } catch (error) {
+                log(`Failed to send message: ${error.message}`, 'error');
+            }
+        });
+
+        // Initialize
+        updateStatus(false);
+        log('Ready to connect to MCP server');
+    </script>
+</body>
+</html>
